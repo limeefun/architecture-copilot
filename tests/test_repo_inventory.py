@@ -98,6 +98,54 @@ class RepositoryInventoryTests(unittest.TestCase):
                 "docs/architecture.md", evidence_paths(inventory, "documentation")
             )
 
+    def test_string_package_exports_use_the_manifest_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_file(root, "src/public.js")
+            write_file(root, "packages/ui/src/public.js")
+            write_file(root, "packages/ui/src/legacy.js")
+            write_file(root, "packages/ui/package.json", json.dumps({
+                "exports": "./src/public.js",
+                "main": "./src/legacy.js",
+            }))
+
+            entries = repo_inventory.build_inventory(root)["entry_candidates"]
+            self.assertEqual(entries, [
+                {"path": "packages/ui/src/legacy.js",
+                 "evidence": "referenced by main field in packages/ui/package.json"},
+                {"path": "packages/ui/src/public.js",
+                 "evidence": "referenced by exports field in packages/ui/package.json"},
+            ])
+
+    def test_unsupported_or_missing_package_exports_are_not_entries(self):
+        for exports in (
+            "./src/missing.js", "./src/public",
+            {"import": "./src/public.js", "require": "./src/public.js"},
+            {".": "./src/public.js"}, ["./src/public.js"],
+            "./src/*.js", "../outside.js", "src/public.js",
+        ):
+            with self.subTest(exports=exports), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write_file(root, "packages/ui/package.json", json.dumps({"exports": exports}))
+                write_file(root, "packages/ui/src/public.js")
+                write_file(root, "packages/outside.js")
+                self.assertEqual(repo_inventory.build_inventory(root)["entry_candidates"], [])
+
+    def test_package_exports_preserve_entry_ranking_and_deduplication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_file(root, "src/public.js")
+            write_file(root, "__main__.py")
+            write_file(root, "package.json", json.dumps({
+                "main": "./src/public.js", "exports": "./src/public.js",
+            }))
+            entries = repo_inventory.build_inventory(root)["entry_candidates"]
+            self.assertEqual([entry["path"] for entry in entries], ["src/public.js", "__main__.py"])
+            self.assertEqual(entries[0]["evidence"], "referenced by main field in package.json")
+            write_file(root, "package.json", json.dumps({"exports": "./src/public.js"}))
+            entries = repo_inventory.build_inventory(root)["entry_candidates"]
+            self.assertEqual([entry["path"] for entry in entries], ["src/public.js", "__main__.py"])
+
     def test_only_yaml_compose_files_are_deployment_evidence(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
