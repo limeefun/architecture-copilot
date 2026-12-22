@@ -472,6 +472,18 @@ def _package_entry_targets(path: Path, scan: RepositoryScan) -> Iterable[Tuple[s
             if isinstance(value, str):
                 raw_targets.append(("bin", value))
 
+    # A simple root export names an exact file; conditional and subpath maps
+    # are deliberately outside the inventory's resolution scope.
+    exports = payload.get("exports")
+    if (
+        isinstance(exports, str)
+        and exports.startswith("./")
+        and "*" not in exports
+        and "\\" not in exports
+        and not {"", ".", "..", "node_modules"}.intersection(exports[2:].split("/"))
+    ):
+        raw_targets.append(("exports", exports))
+
     manifest_relative = _relative(path, scan.root)
     existing = {_relative(candidate, scan.root) for candidate in scan.files}
     results: List[Tuple[str, str]] = []
@@ -479,7 +491,7 @@ def _package_entry_targets(path: Path, scan: RepositoryScan) -> Iterable[Tuple[s
         target = _normalise_manifest_target(manifest_relative, raw_target)
         if target is None:
             continue
-        candidates = (
+        candidates = (target,) if field == "exports" else (
             target,
             target + ".js",
             target + ".ts",
